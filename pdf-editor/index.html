@@ -49,8 +49,8 @@ header,#find{background:var(--bar);border-bottom:1px solid var(--line);padding:8
 .pg canvas{display:block}
 .cv,.tx{position:absolute;inset:0;overflow:hidden}.cv div{position:absolute;transform-origin:0 0}
 .tb{position:absolute;white-space:pre;cursor:text;color:transparent;outline:1px solid transparent;border-radius:1px}
-.tb{outline:1px solid rgba(214,18,126,.45);background:rgba(214,18,126,.07);-webkit-user-select:text;user-select:text;touch-action:manipulation}
-.tb.dirty{outline-color:rgba(214,18,126,.25);background:transparent}
+.tb{outline:1px solid rgba(214,18,126,.3);-webkit-user-select:text;user-select:text;touch-action:manipulation}
+.tb.dirty{outline-color:rgba(214,18,126,.18)}
 .tb.sel{outline:1.5px solid var(--acc)!important;z-index:3;caret-color:var(--acc)}
 .grip{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--acc);border:2px solid #fff;cursor:move;z-index:5;display:none;touch-action:none}
 .adding .tx{cursor:crosshair}
@@ -473,14 +473,17 @@ async function ocrPage(pg){
 /* ===== background refresh: re-render the page with the edited glyphs removed ===== */
 const refreshQ=new Map();
 function refresh(pg){clearTimeout(refreshQ.get(pg));refreshQ.set(pg,setTimeout(()=>refreshBg(pg),120))}
+const sig=b=>[b.text,b.font,b.fam,b.bold,b.italic,b.size,hex(b.color),b.dx,b.dy].join('|');
 async function refreshBg(pg){
   if(!S.lib)return;const ver=++pg.ver,hide=new Set(pg.blocks.filter(b=>b.dirty&&!b.isNew&&b.st).map(b=>b.id));
-  if([...hide].join()===[...pg.hidden].join())return;
+  const list=pg.blocks.filter(b=>b.dirty&&b!==S.sel&&!(b.isNew&&(b.gone||!b.text.trim()))),key=[...hide].join()+'#'+list.map(b=>b.id+sig(b)).join();
+  if(key===pg.bkey)return;
   let bg=null,bgDoc=null;
-  try{if(hide.size){const tmp=await PL.PDFDocument.create(),[cp]=await tmp.copyPages(S.lib,[pg.i]);tmp.addPage(cp);processPage(tmp,0,pg.blocks,hide,true);
+  try{if(hide.size||list.length){const tmp=await PL.PDFDocument.create();tmp.registerFontkit(fontkit);const[cp]=await tmp.copyPages(S.lib,[pg.i]);tmp.addPage(cp);
+      await paint(tmp,0,pg,list,new Map());
       const by=await tmp.save();if(ver!==pg.ver)return;bgDoc=await pdfjsLib.getDocument({data:by,isEvalSupported:false,useSystemFonts:true}).promise;bg=await bgDoc.getPage(1);
       if(ver!==pg.ver){bgDoc.destroy();return}}
-    const old=pg.bgDoc;pg.bg=bg;pg.bgDoc=bgDoc;await renderPage(pg);old?.destroy();pg.hidden=hide;layoutPage(pg);
+    const old=pg.bgDoc;pg.bg=bg;pg.bgDoc=bgDoc;await renderPage(pg);old?.destroy();pg.hidden=hide;pg.bkey=key;pg.baked=new Map(list.map(b=>[b.id,sig(b)]));layoutPage(pg);
   }catch(e){console.warn('bg',e)}
 }
 
@@ -488,8 +491,9 @@ async function refreshBg(pg){
 function layoutPage(pg){pg.cov.innerHTML='';for(const b of pg.blocks){b.cv=null;layoutBlock(b)}}
 function layoutBlock(b){
   const pg=b.pg,s=pg.vp.scale;
-  b.cv?.remove();b.cv=null;
-  if(b.dirty&&stitchable(b)){const P=stitch(b),[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');
+  b.cv?.remove();b.cv=null;const baked=b.dirty&&S.sel!==b&&pg.baked?.get(b.id)===sig(b);
+  if(baked){}
+  else if(b.dirty&&stitchable(b)){const P=stitch(b),[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');
     Object.assign(d.style,{left:vx+'px',top:vy+'px',width:P.w*s+'px',height:P.h*s+'px',background:`url(${P.url}) 0 0/100% 100%`});pg.cov.appendChild(d);b.cv=d}
   else if(b.dirty&&b.patch){const P=b.patch,[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');P.url=P.url||P.cv.toDataURL('image/jpeg',.92);
     Object.assign(d.style,{left:vx+'px',top:vy+'px',width:P.w*s+'px',height:P.h*s+'px',background:`url(${P.url}) 0 0/100% 100%`});pg.cov.appendChild(d);b.cv=d}
@@ -502,9 +506,9 @@ function layoutBlock(b){
   Object.assign(e.style,{left:vx+'px',top:vy-base+'px',height:L+'px',lineHeight:L+'px',fontSize:fs+'px',fontFamily:f.css,fontWeight:f.w,fontStyle:f.st,
     letterSpacing:b.st?b.st.Tc*sv*s+'px':'',wordSpacing:b.st&&b.st.bpc===1?b.st.Tw*sv*s+'px':'',
     transformOrigin:`0 ${base}px`,transform:`matrix(${m[0]},${-m[1]},${-m[2]},${m[3]},0,0)`,
-    color:b.dirty&&!stitchable(b)?hex(b.color):'transparent',width:b.dirty?'auto':b.w*s/Math.hypot(m[0],m[1])+'px'});
+    color:b.dirty&&!baked&&!stitchable(b)?hex(b.color):'transparent',width:b.dirty?'auto':b.w*s/Math.hypot(m[0],m[1])+'px'});
   const tr=b.st&&b.font==='orig'?b.st.Tr%4:0,sk=b.st?.stroke,sc=sk&&toRGB(sk);
-  e.style.webkitTextStroke=b.dirty&&(tr===1||tr===2)?`${Math.max(.5,b.st.lw*s)}px ${hex(sc||[0,0,0])}`:'';if(b.dirty&&tr===1)e.style.color='transparent';
+  e.style.webkitTextStroke=b.dirty&&!baked&&(tr===1||tr===2)?`${Math.max(.5,b.st.lw*s)}px ${hex(sc||[0,0,0])}`:'';if(b.dirty&&tr===1)e.style.color='transparent';
   e.classList.toggle('dirty',b.dirty);if(S.sel===b)placeGrip();
 }
 
@@ -527,7 +531,7 @@ function wire(b){
 function edit(b,all){
   select(b);b.pre=snap(b);const e=b.el;
   e.contentEditable='plaintext-only';if(e.contentEditable!=='plaintext-only')e.contentEditable='true';
-  layoutBlock(b);e.focus();
+  layoutBlock(b);if(b.pg.baked?.has(b.id))refresh(b.pg);e.focus();
   const r=document.createRange();r.selectNodeContents(e);if(!all)r.collapse(false);const s=getSelection();s.removeAllRanges();s.addRange(r);
 }
 function endEdit(b){
@@ -600,21 +604,12 @@ $('#fgo').addEventListener('click',()=>{
 });
 
 /* ===== export ===== */
-async function exportPdf(){
-  select(null);
-  if(!S.lib){toast('This PDF is encrypted — remove its protection, then reopen it to export.',4500);return}
-  const dirty=S.pages.flatMap(p=>p.blocks.filter(b=>b.dirty&&!(b.isNew&&(b.gone||!b.text.trim()))));
-  if(!dirty.length){toast('No edits yet.');return}
-  busy('Building PDF…');
-  try{
-    const doc=await PL.PDFDocument.load(S.bytes,{ignoreEncryption:true,updateMetadata:false});doc.registerFontkit(fontkit);
-    const C=new Map(),once=(k,f)=>{if(!C.has(k))C.set(k,f());return C.get(k)},std=(f,b,i)=>once('s'+stdName(f,b,i),()=>doc.embedFont(stdName(f,b,i)));
+async function paint(doc,idx,pg,list,C){
+    const once=(k,f)=>{if(!C.has(k))C.set(k,f());return C.get(k)},std=(f,b,i)=>once('s'+stdName(f,b,i),()=>doc.embedFont(stdName(f,b,i)));
     const{PDFOperator:Op,PDFNumber:Nu,PDFHexString:Hx,PDFArray:Ar,rgb}=PL,N=v=>Nu.of(+(+v).toFixed(5)),op=(o,...a)=>Op.of(o,a);
-    const pages=[...new Set(dirty.map(b=>b.pg))];
-    for(const pg of pages){
-      const hide=new Set(pg.blocks.filter(b=>b.dirty&&!b.isNew&&b.st).map(b=>b.id)),{page,matches}=processPage(doc,pg.i,pg.blocks,hide,true),keys=new Map();
+    const hide=new Set(pg.blocks.filter(b=>b.dirty&&!b.isNew&&b.st).map(b=>b.id)),{page,matches}=processPage(doc,idx,pg.blocks,hide,true),keys=new Map();{
       const key=(id,ref)=>{if(!keys.has(id)){let r=ref;if(!(r instanceof PL.PDFRef))r=doc.context.register(r);keys.set(id,page.node.newFontDictionary('Pe',r))}return keys.get(id)};
-      for(const b of dirty.filter(x=>x.pg===pg)){
+      for(const b of list){
         const ms=b.st?matches.get(b.id):null,src=b.src?matches.get(b.src.id):null;
         const st=ms||{fill:src?src.fill:{cs:'rg',v:b.color0},stroke:src?src.stroke:null,lw:src?src.lw:1,Tr:src?src.Tr:0,Tc:0,Tw:0,Th:1,Tfs:b.size0,rise:0,M:b.mfit,ox:b.x,oy:b.y,gsn:null,fontRef:src?src.fontRef:null,bpc:src?src.bpc:2};
         if(stitchable(b)){const P=stitch(b),img=await doc.embedJpg(Uint8Array.from(atob(P.url.split(',')[1]),ch=>ch.charCodeAt(0)));page.drawImage(img,{x:P.x,y:P.y,width:P.w,height:P.h});continue}
@@ -648,6 +643,17 @@ async function exportPdf(){
         ops.push(op('ET'),op('Q'));page.pushOperators(...ops);
       }
     }
+}
+async function exportPdf(){
+  select(null);
+  if(!S.lib){toast('This PDF is encrypted — remove its protection, then reopen it to export.',4500);return}
+  const dirty=S.pages.flatMap(p=>p.blocks.filter(b=>b.dirty&&!(b.isNew&&(b.gone||!b.text.trim()))));
+  if(!dirty.length){toast('No edits yet.');return}
+  busy('Building PDF…');
+  try{
+    const doc=await PL.PDFDocument.load(S.bytes,{ignoreEncryption:true,updateMetadata:false});doc.registerFontkit(fontkit);
+    const C=new Map();
+    for(const pg of [...new Set(dirty.map(b=>b.pg))])await paint(doc,pg.i,pg,dirty.filter(b=>b.pg===pg),C);
     const out=await doc.save();busy();await deliver(out,S.name.replace(/\.pdf$/i,'')+' edited.pdf');
   }catch(e){console.error(e);busy();toast('Export failed: '+(e?.message||e),4500)}
 }
