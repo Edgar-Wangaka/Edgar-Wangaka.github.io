@@ -448,7 +448,9 @@ function stitch(b){
   if(b.sti&&b.sti.t===b.text)return b.sti;
   const{c}=b.pg.oc,P=b.patch,L=b.line,pb=b.pg.bank.get(L.key),ink=b.color.map(v=>v*255),f=dispFont(b);
   const sx=c.getContext('2d',{willReadFrequently:true}),items=[];let x=b.wx0;
-  const mc2=document.createElement('canvas').getContext('2d');mc2.font=`${f.st} ${f.w} ${L.hpx*1.06}px ${f.css}`;
+  const mc2=document.createElement('canvas').getContext('2d');let fpx=L.hpx*1.06;mc2.font=`${f.st} ${f.w} 100px ${f.css}`;
+  {const mx=mc2.measureText('x').actualBoundingBoxAscent,mH=mc2.measureText('H').actualBoundingBoxAscent;if(L.xh>2&&mx>0)fpx=L.xh/mx*100;else if(L.cap>2&&mH>0)fpx=L.cap/mH*100}
+  mc2.font=`${f.st} ${f.w} ${fpx}px ${f.css}`;
   for(const ch of b.text){if(ch===' '){x+=L.space;continue}const g=L.bank.get(ch)||pb?.get(ch);
     if(g){items.push({g,x});x+=g.x1-g.x0+L.gap}else{items.push({ch,x});x+=mc2.measureText(ch).width+L.gap*.3}}
   let X1=Math.max(P.X1,Math.ceil(x+P.pd)),base=P.cv;
@@ -462,7 +464,8 @@ function stitch(b){
       for(let i=0;i<d.length;i+=4){const l=d[i]*.3+d[i+1]*.59+d[i+2]*.11,a=clamp((bgL-l)/(bgL-inkL),0,1);d[i]=ink[0];d[i+1]=ink[1];d[i+2]=ink[2];d[i+3]=a*a*(3-2*a)*255}
       const gc=document.createElement('canvas');gc.width=gw;gc.height=gh;gc.getContext('2d').putImageData(src,0,0);
       o.drawImage(gc,it.x-1-P.X0,b.wby-(g.by-g.y0)-1-P.Y0)}
-    else{o.font=mc2.font;o.fillStyle=`rgb(${ink.map(Math.round).join(',')})`;o.fillText(it.ch,it.x-P.X0,b.wby-P.Y0)}}
+    else{const gw=Math.ceil(mc2.measureText(it.ch).width)+8,gh=Math.ceil(fpx*1.6),t=document.createElement('canvas'),h=2;t.width=Math.ceil(gw/h);t.height=Math.ceil(gh/h);const tx=t.getContext('2d');
+      tx.scale(1/h,1/h);tx.font=mc2.font;tx.fillStyle=`rgb(${ink.map(Math.round).join(',')})`;tx.fillText(it.ch,4,fpx*1.2);o.imageSmoothingEnabled=true;o.drawImage(t,it.x-4-P.X0,b.wby-fpx*1.2-P.Y0,gw,gh)}}
   return b.sti={t:b.text,url:out.toDataURL('image/jpeg',.93),X0:P.X0,Y0:P.Y0,X1,Y1:P.Y1};
 }
 function matchFont(src,bb,by,hpx,t,cands){
@@ -500,13 +503,24 @@ async function ocrPage(pg){
     const byAt=xp=>bl&&bl.x1>bl.x0?bl.y0+(bl.y1-bl.y0)*(xp-bl.x0)/(bl.x1-bl.x0):lb.y1-Math.abs(ra.descenders||0);
     const best=matchFont(c,lb,byAt(lb.x0),hpx,lt),size=hpx/sc*1.06;
     const info={name:'Scanned text',scan:true,ok:false,map:null,inv:new Map(),uni:new Map(),fam:best.f,bold:best.b,italic:best.i};(pg.lines=pg.lines||[]).push({info,lb,by:byAt(lb.x0),hpx,lt,s:best.s});
-    const key=best.f+best.b+best.i+Math.round(hpx/3),lineBank=new Map(),gaps=[],sp=[];let prevW=null;
-    for(const Wd of L.words||[]){const sy=Wd.symbols||[];for(let q=0;q<sy.length;q++){const g=sy[q],ch=g.text;if(!ch||ch.length!==1||g.confidence<55)continue;
-        const G={x0:g.bbox.x0,y0:g.bbox.y0,x1:g.bbox.x1,y1:g.bbox.y1,by:byAt(g.bbox.x0)};if(!lineBank.has(ch))lineBank.set(ch,G);
-        if(!bank.has(key))bank.set(key,new Map());const pb=bank.get(key);if(!pb.has(ch))pb.set(ch,G);
-        if(q&&sy[q-1].bbox)gaps.push(g.bbox.x0-sy[q-1].bbox.x1)}
+    const key=best.f+best.b+best.i+Math.round(hpx/3),lineBank=new Map(),gaps=[],sp=[],tops={x:[],c:[]};let prevW=null;
+    const BX0=Math.max(0,Math.floor(lb.x0)-4),BX1=Math.min(c.width,Math.ceil(lb.x1)+4),BY0=Math.max(0,Math.floor(byAt(lb.x0)-hpx*1.1)),BY1=Math.min(c.height,Math.ceil(byAt(lb.x0)+hpx*.4)),BW=BX1-BX0,BH=BY1-BY0;
+    const bd=c.getContext('2d',{willReadFrequently:true}).getImageData(BX0,BY0,BW,BH).data,lum=(X,Y)=>{const k=((Y-BY0)*BW+(X-BX0))*4;return bd[k]*.3+bd[k+1]*.59+bd[k+2]*.11};
+    const hist=[];for(let k=0;k<bd.length;k+=8)hist.push(bd[k]*.3+bd[k+1]*.59+bd[k+2]*.11);hist.sort((a,b)=>a-b);
+    const bgL=hist[Math.floor(hist.length*.9)],inkL=hist[Math.floor(hist.length*.03)],thr=(bgL+inkL)/2;
+    for(const Wd of L.words||[]){
+      const wt=(Wd.text||'').trim(),chars=[...wt],x0=Math.max(BX0,Math.floor(Wd.bbox.x0)-2),x1=Math.min(BX1-1,Math.ceil(Wd.bbox.x1)+2),runs=[];let cur=null;
+      for(let X=x0;X<=x1;X++){let ink=false;for(let Y=BY0;Y<BY1;Y++)if(lum(X,Y)<thr){ink=true;break}
+        if(ink){if(!cur)cur={x0:X,x1:X};cur.x1=X}else if(cur){runs.push(cur);cur=null}}
+      if(cur)runs.push(cur);
+      for(let q=1;q<runs.length;q++)gaps.push(runs[q].x0-runs[q-1].x1-1);
+      if(runs.length===chars.length&&Wd.confidence>=60)runs.forEach((r,q)=>{const ch=chars[q];let top=BY1;
+        for(let Y=BY0;Y<BY1&&top===BY1;Y++)for(let X=r.x0;X<=r.x1;X++)if(lum(X,Y)<thr){top=Y;break}
+        const by0=byAt(r.x0),G={x0:r.x0,x1:r.x1+1,y0:BY0,y1:BY1,by:by0};
+        if(/[acemnorsuvwxz]/.test(ch))tops.x.push(by0-top);else if(/[A-Z0-9]/.test(ch))tops.c.push(by0-top);
+        if(!lineBank.has(ch))lineBank.set(ch,G);if(!bank.has(key))bank.set(key,new Map());const pb=bank.get(key);if(!pb.has(ch))pb.set(ch,G)});
       if(prevW)sp.push(Wd.bbox.x0-prevW.bbox.x1);prevW=Wd}
-    const med=a=>a.length?a.slice().sort((x,y)=>x-y)[a.length>>1]:0,line={bank:lineBank,key,gap:Math.max(0,med(gaps)),space:med(sp)||hpx*.3,hpx};
+    const med=a=>a.length?a.slice().sort((x,y)=>x-y)[a.length>>1]:0,line={bank:lineBank,key,gap:Math.max(0,med(gaps)),space:med(sp)||hpx*.3,hpx,xh:med(tops.x),cap:med(tops.c),inkL,bgL};
     for(const Wd of L.words||[]){
       const t=(Wd.text||'').trim();if(!t)continue;const bb=Wd.bbox,by=byAt(bb.x0),[px,py]=vp.convertToPdfPoint(bb.x0,by),[qx,qy]=vp.convertToPdfPoint(bb.x1,byAt(bb.x1)),w=Math.hypot(qx-px,qy-py),ang=Math.atan2(qy-py,qx-px),ca=Math.cos(ang),sa=Math.sin(ang);
       const b={line,wx0:bb.x0,wby:by,id:'b'+(S.seq++),pg,info,str:t,text:t,x:px,y:py,dx:0,dy:0,size,size0:size,angle:ang,m:[ca,sa,-sa,ca],w,asc:.78,desc:-.24,font:'orig',fam:best.f,bold:best.b,italic:best.i,dirty:false,isNew:false,st:null,ocr:true};
