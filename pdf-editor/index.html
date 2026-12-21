@@ -399,6 +399,29 @@ function inpaint(src,x0,y0,W,H){
   for(let y=0;y<H;y++){const f=H>1?y/(H-1):0;for(let x1=0;x1<W;x1++){const k=y*W+x1;if(!M[k])continue;const nz=g();for(let c=0;c<3;c++)d[k*4+c]=T[c][x1]+(B[c][x1]-T[c][x1])*f+nz}}
   x.putImageData(im,0,0);return cv;
 }
+const stitchable=b=>b.ocr&&b.patch&&b.pg.oc&&b.font==='orig'&&b.size===b.size0&&hex(b.color)===hex(b.color0)&&!b.dx&&!b.dy;
+function stitch(b){
+  if(b.sti&&b.sti.t===b.text)return b.sti;
+  const{c}=b.pg.oc,P=b.patch,L=b.line,pb=b.pg.bank.get(L.key),ink=b.color.map(v=>v*255),f=dispFont(b);
+  const sx=c.getContext('2d',{willReadFrequently:true}),items=[];let x=b.wx0;
+  const mc2=document.createElement('canvas').getContext('2d');mc2.font=`${f.st} ${f.w} ${L.hpx*1.06}px ${f.css}`;
+  for(const ch of b.text){if(ch===' '){x+=L.space;continue}const g=L.bank.get(ch)||pb?.get(ch);
+    if(g){items.push({g,x});x+=g.x1-g.x0+L.gap}else{items.push({ch,x});x+=mc2.measureText(ch).width+L.gap*.3}}
+  let X1=Math.max(P.X1,Math.ceil(x+P.pd)),base=P.cv;
+  if(X1>P.X1){X1=Math.min(c.width,X1);if(!P.wide||P.wide.X1<X1)P.wide={X1,cv:inpaint(c,P.X0,P.Y0,X1-P.X0,P.Y1-P.Y0)};base=P.wide.cv;X1=P.X0+base.width}
+  const out=document.createElement('canvas');out.width=base.width;out.height=base.height;const o=out.getContext('2d');o.drawImage(base,0,0);
+  const bd=P.cv.getContext('2d').getImageData(0,0,P.cv.width,P.cv.height).data,ls=[];for(let i=0;i<bd.length;i+=16)ls.push(bd[i]*.3+bd[i+1]*.59+bd[i+2]*.11);ls.sort((a,b)=>a-b);
+  let bgL=ls[ls.length>>1]||240;const inkL=ink[0]*.3+ink[1]*.59+ink[2]*.11;
+  bgL=Math.max(bgL,inkL+30);
+  for(const it of items){
+    if(it.g){const g=it.g,gw=Math.ceil(g.x1-g.x0)+2,gh=Math.ceil(g.y1-g.y0)+2,src=sx.getImageData(Math.floor(g.x0)-1,Math.floor(g.y0)-1,gw,gh),d=src.data;
+      for(let i=0;i<d.length;i+=4){const l=d[i]*.3+d[i+1]*.59+d[i+2]*.11,a=clamp((bgL-l)/(bgL-inkL),0,1);d[i]=ink[0];d[i+1]=ink[1];d[i+2]=ink[2];d[i+3]=a*a*(3-2*a)*255}
+      const gc=document.createElement('canvas');gc.width=gw;gc.height=gh;gc.getContext('2d').putImageData(src,0,0);
+      o.drawImage(gc,it.x-1-P.X0,b.wby-(g.by-g.y0)-1-P.Y0)}
+    else{o.font=mc2.font;o.fillStyle=`rgb(${ink.map(Math.round).join(',')})`;o.fillText(it.ch,it.x-P.X0,b.wby-P.Y0)}}
+  const vp=b.pg.oc.vp,[ax,ay]=vp.convertToPdfPoint(P.X0,P.Y1),[bx,by2]=vp.convertToPdfPoint(X1,P.Y0);
+  return b.sti={t:b.text,url:out.toDataURL('image/jpeg',.93),x:ax,y:ay,w:bx-ax,h:by2-ay};
+}
 function matchFont(src,bb,by,hpx,t){
   const pad=Math.round(hpx*.15),x0=Math.max(0,Math.floor(bb.x0)-pad),y0=Math.max(0,Math.floor(Math.min(bb.y0,by-hpx))-pad),W0=Math.min(src.width-x0,Math.ceil(bb.x1-bb.x0)+2*pad),H0=Math.min(src.height-y0,Math.ceil(Math.max(bb.y1,by+hpx*.3)-y0)+pad);
   if(W0<4||H0<4)return{f:'Helvetica',b:false,i:false};
@@ -422,19 +445,26 @@ async function ocrPage(pg){
   const W=await ocrWorker(),sc=clamp(2200/pg.vp1.width,1,3.5),vp=pg.page.getViewport({scale:sc}),c=document.createElement('canvas');
   c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
   await pg.page.render({canvasContext:x,viewport:vp}).promise;
-  const{data}=await W.recognize(c);let n=0;
+  const{data}=await W.recognize(c);let n=0;pg.oc={c,vp,sc};const bank=pg.bank=pg.bank||new Map();
   for(const L of data.lines||[]){
     const lt=(L.text||'').replace(/\s+/g,' ').trim();if(!lt||L.confidence<30||!/[A-Za-z0-9]/.test(lt))continue;
     const lb=L.bbox,bl=L.baseline,ra=L.rowAttributes||{},hpx=ra.row_height||(lb.y1-lb.y0)*.85;
     const byAt=xp=>bl&&bl.x1>bl.x0?bl.y0+(bl.y1-bl.y0)*(xp-bl.x0)/(bl.x1-bl.x0):lb.y1-Math.abs(ra.descenders||0);
     const best=matchFont(c,lb,byAt(lb.x0),hpx,lt),size=hpx/sc*1.06;
+    const key=best.f+best.b+best.i+Math.round(hpx/3),lineBank=new Map(),gaps=[],sp=[];let prevW=null;
+    for(const Wd of L.words||[]){const sy=Wd.symbols||[];for(let q=0;q<sy.length;q++){const g=sy[q],ch=g.text;if(!ch||ch.length!==1||g.confidence<55)continue;
+        const G={x0:g.bbox.x0,y0:g.bbox.y0,x1:g.bbox.x1,y1:g.bbox.y1,by:byAt(g.bbox.x0)};if(!lineBank.has(ch))lineBank.set(ch,G);
+        if(!bank.has(key))bank.set(key,new Map());const pb=bank.get(key);if(!pb.has(ch))pb.set(ch,G);
+        if(q&&sy[q-1].bbox)gaps.push(g.bbox.x0-sy[q-1].bbox.x1)}
+      if(prevW)sp.push(Wd.bbox.x0-prevW.bbox.x1);prevW=Wd}
+    const med=a=>a.length?a.slice().sort((x,y)=>x-y)[a.length>>1]:0,line={bank:lineBank,key,gap:Math.max(0,med(gaps)),space:med(sp)||hpx*.3,hpx};
     for(const Wd of L.words||[]){
       const t=(Wd.text||'').trim();if(!t)continue;const bb=Wd.bbox,by=byAt(bb.x0),[px,py]=vp.convertToPdfPoint(bb.x0,by),[px2]=vp.convertToPdfPoint(bb.x1,by),w=px2-px;
       const info={name:'Scanned text',scan:true,ok:false,map:null,inv:new Map(),uni:new Map(),fam:best.f,bold:best.b,italic:best.i};
-      const b={id:'b'+(S.seq++),pg,info,str:t,text:t,x:px,y:py,dx:0,dy:0,size,size0:size,angle:0,m:[1,0,0,1],w,asc:.78,desc:-.24,font:'orig',fam:best.f,bold:best.b,italic:best.i,dirty:false,isNew:false,st:null,ocr:true};
+      const b={line,wx0:bb.x0,wby:by,id:'b'+(S.seq++),pg,info,str:t,text:t,x:px,y:py,dx:0,dy:0,size,size0:size,angle:0,m:[1,0,0,1],w,asc:.78,desc:-.24,font:'orig',fam:best.f,bold:best.b,italic:best.i,dirty:false,isNew:false,st:null,ocr:true};
       const ms=measure(t,dispFont(b));b.mfit=[ms>0?clamp(w/(ms*size),.6,1.6):1,0,0,1];
-      try{const pd=hpx*.22,X0=Math.max(0,Math.floor(bb.x0-pd)),Y0=Math.max(0,Math.floor(Math.min(bb.y0,by-hpx)-pd)),X1=Math.min(c.width,Math.ceil(bb.x1+pd)),Y1=Math.min(c.height,Math.ceil(Math.max(bb.y1,by+hpx*.3)+pd));
-        const pc=inpaint(c,X0,Y0,X1-X0,Y1-Y0),[ax,ay]=vp.convertToPdfPoint(X0,Y1),[bx,byy]=vp.convertToPdfPoint(X1,Y0);b.patch={cv:pc,x:ax,y:ay,w:bx-ax,h:byy-ay}}catch(e){console.warn(e)}
+      try{const pd=hpx*.22,ph=Math.min(pd,line.space*.4),X0=Math.max(0,Math.floor(bb.x0-ph)),Y0=Math.max(0,Math.floor(Math.min(bb.y0,by-hpx)-pd)),X1=Math.min(c.width,Math.ceil(bb.x1+ph)),Y1=Math.min(c.height,Math.ceil(Math.max(bb.y1,by+hpx*.3)+pd));
+        const pc=inpaint(c,X0,Y0,X1-X0,Y1-Y0),[ax,ay]=vp.convertToPdfPoint(X0,Y1),[bx,byy]=vp.convertToPdfPoint(X1,Y0);b.patch={cv:pc,x:ax,y:ay,w:bx-ax,h:byy-ay,X0,Y0,X1,Y1,pd:ph}}catch(e){console.warn(e)}
       sampleColors(pg,b);b.color0=b.color.slice();pg.blocks.push(b);n++;
     }
   }
@@ -459,7 +489,9 @@ function layoutPage(pg){pg.cov.innerHTML='';for(const b of pg.blocks){b.cv=null;
 function layoutBlock(b){
   const pg=b.pg,s=pg.vp.scale;
   b.cv?.remove();b.cv=null;
-  if(b.dirty&&b.patch){const P=b.patch,[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');P.url=P.url||P.cv.toDataURL('image/jpeg',.92);
+  if(b.dirty&&stitchable(b)){const P=stitch(b),[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');
+    Object.assign(d.style,{left:vx+'px',top:vy+'px',width:P.w*s+'px',height:P.h*s+'px',background:`url(${P.url}) 0 0/100% 100%`});pg.cov.appendChild(d);b.cv=d}
+  else if(b.dirty&&b.patch){const P=b.patch,[vx,vy]=pg.vp.convertToViewportPoint(P.x,P.y+P.h),d=document.createElement('div');P.url=P.url||P.cv.toDataURL('image/jpeg',.92);
     Object.assign(d.style,{left:vx+'px',top:vy+'px',width:P.w*s+'px',height:P.h*s+'px',background:`url(${P.url}) 0 0/100% 100%`});pg.cov.appendChild(d);b.cv=d}
   else if(b.dirty&&!b.isNew&&!pg.hidden.has(b.id)){const c=Math.cos(b.angle),sn=Math.sin(b.angle),p=b.size0*.08,ly=b.asc*b.size0+p,[vx,vy]=pg.vp.convertToViewportPoint(b.x-p*c-ly*sn,b.y-p*sn+ly*c),d=document.createElement('div');
     Object.assign(d.style,{left:vx+'px',top:vy+'px',width:(b.w+2*p)*s+'px',height:((b.asc-b.desc)*b.size0+2*p)*s+'px',background:hex(b.bg),transform:`rotate(${-b.angle}rad)`});pg.cov.appendChild(d);b.cv=d}
@@ -470,7 +502,7 @@ function layoutBlock(b){
   Object.assign(e.style,{left:vx+'px',top:vy-base+'px',height:L+'px',lineHeight:L+'px',fontSize:fs+'px',fontFamily:f.css,fontWeight:f.w,fontStyle:f.st,
     letterSpacing:b.st?b.st.Tc*sv*s+'px':'',wordSpacing:b.st&&b.st.bpc===1?b.st.Tw*sv*s+'px':'',
     transformOrigin:`0 ${base}px`,transform:`matrix(${m[0]},${-m[1]},${-m[2]},${m[3]},0,0)`,
-    color:b.dirty?hex(b.color):'transparent',width:b.dirty?'auto':b.w*s/Math.hypot(m[0],m[1])+'px'});
+    color:b.dirty&&!stitchable(b)?hex(b.color):'transparent',width:b.dirty?'auto':b.w*s/Math.hypot(m[0],m[1])+'px'});
   const tr=b.st&&b.font==='orig'?b.st.Tr%4:0,sk=b.st?.stroke,sc=sk&&toRGB(sk);
   e.style.webkitTextStroke=b.dirty&&(tr===1||tr===2)?`${Math.max(.5,b.st.lw*s)}px ${hex(sc||[0,0,0])}`:'';if(b.dirty&&tr===1)e.style.color='transparent';
   e.classList.toggle('dirty',b.dirty);if(S.sel===b)placeGrip();
@@ -488,7 +520,7 @@ function updUndo(){$('#undo').disabled=!S.undo.length;$('#redo').disabled=!S.red
 function wire(b){
   const e=b.el;
   e.addEventListener('pointerdown',ev=>{if(S.tool==='edit')ev.stopPropagation()});e.addEventListener('click',ev=>{if(S.tool!=='edit')return;ev.stopPropagation();if(S.sel!==b)edit(b)});
-  e.addEventListener('input',()=>{b.text=e.textContent.replace(/\n/g,' ');if(!b.dirty){b.dirty=true;layoutBlock(b);refresh(b.pg)}fillInfo()});
+  e.addEventListener('input',()=>{b.text=e.textContent.replace(/\n/g,' ');if(!b.dirty){b.dirty=true;layoutBlock(b);refresh(b.pg)}else if(b.ocr){clearTimeout(b.lt);b.lt=setTimeout(()=>layoutBlock(b),60)}fillInfo()});
   e.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key==='Escape'){ev.preventDefault();select(null)}});
   e.addEventListener('paste',ev=>{ev.preventDefault();document.execCommand('insertText',false,(ev.clipboardData.getData('text/plain')||'').replace(/\s*\n\s*/g,' '))});
 }
@@ -585,6 +617,7 @@ async function exportPdf(){
       for(const b of dirty.filter(x=>x.pg===pg)){
         const ms=b.st?matches.get(b.id):null,src=b.src?matches.get(b.src.id):null;
         const st=ms||{fill:src?src.fill:{cs:'rg',v:b.color0},stroke:src?src.stroke:null,lw:src?src.lw:1,Tr:src?src.Tr:0,Tc:0,Tw:0,Th:1,Tfs:b.size0,rise:0,M:b.mfit,ox:b.x,oy:b.y,gsn:null,fontRef:src?src.fontRef:null,bpc:src?src.bpc:2};
+        if(stitchable(b)){const P=stitch(b),img=await doc.embedJpg(Uint8Array.from(atob(P.url.split(',')[1]),ch=>ch.charCodeAt(0)));page.drawImage(img,{x:P.x,y:P.y,width:P.w,height:P.h});continue}
         if(!ms&&b.patch){const P=b.patch;P.url=P.url||P.cv.toDataURL('image/jpeg',.92);const img=await doc.embedJpg(Uint8Array.from(atob(P.url.split(',')[1]),ch=>ch.charCodeAt(0)));page.drawImage(img,{x:P.x,y:P.y,width:P.w,height:P.h})}
         else if(!ms&&!b.isNew){const c=Math.cos(b.angle),s=Math.sin(b.angle),p=b.size0*.08;
           page.pushOperators(op('q'),op('cm',N(c),N(s),N(-s),N(c),N(b.x),N(b.y)));page.drawRectangle({x:-p,y:b.desc*b.size0-p,width:b.w+2*p,height:(b.asc-b.desc)*b.size0+2*p,color:rgb(...b.bg),borderWidth:0});page.pushOperators(op('Q'))}
