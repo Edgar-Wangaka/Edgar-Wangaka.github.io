@@ -49,8 +49,8 @@ header,#find{background:var(--bar);border-bottom:1px solid var(--line);padding:8
 .pg canvas{display:block}
 .cv,.tx{position:absolute;inset:0;overflow:hidden}.cv div{position:absolute;transform-origin:0 0}
 .tb{position:absolute;white-space:pre;cursor:text;color:transparent;outline:1px solid transparent;border-radius:1px}
-.tb:hover{outline-color:rgba(214,18,126,.55);background:rgba(214,18,126,.05)}
-.tb.dirty:not(:hover){background:transparent}
+.tb{outline:1px solid rgba(214,18,126,.45);background:rgba(214,18,126,.07);-webkit-user-select:text;user-select:text;touch-action:manipulation}
+.tb.dirty{outline-color:rgba(214,18,126,.25);background:transparent}
 .tb.sel{outline:1.5px solid var(--acc)!important;z-index:3;caret-color:var(--acc)}
 .grip{position:absolute;width:20px;height:20px;border-radius:50%;background:var(--acc);border:2px solid #fff;cursor:move;z-index:5;display:none;touch-action:none}
 .adding .tx{cursor:crosshair}
@@ -299,7 +299,7 @@ async function openPdf(bytes,name){
       pg.canvas=pg.el.firstChild;pg.cov=pg.el.children[1];pg.txt=pg.el.children[2];
       $('#pages').appendChild(pg.el);S.pages.push(pg);
       await renderPage(pg);await extract(pg);layoutPage(pg);
-      pg.txt.addEventListener('pointerdown',e=>pageDown(e,pg));
+      pg.txt.addEventListener('click',e=>pageDown(e,pg));
     }
   }catch(e){console.error(e);toast(e?.name==='PasswordException'?'This PDF needs a password to open.':'Could not open: '+(e?.message||e),4500)}
   busy();
@@ -400,7 +400,7 @@ function step(from,to,k){select(null);const g=from.pop();if(!g)return;for(const 
 function updUndo(){$('#undo').disabled=!S.undo.length;$('#redo').disabled=!S.redo.length}
 function wire(b){
   const e=b.el;
-  e.addEventListener('pointerdown',ev=>{if(S.tool!=='edit')return;ev.stopPropagation();if(S.sel!==b)edit(b)});
+  e.addEventListener('pointerdown',ev=>{if(S.tool==='edit')ev.stopPropagation()});e.addEventListener('click',ev=>{if(S.tool!=='edit')return;ev.stopPropagation();if(S.sel!==b)edit(b)});
   e.addEventListener('input',()=>{b.text=e.textContent.replace(/\n/g,' ');fillInfo()});
   e.addEventListener('keydown',ev=>{if(ev.key==='Enter'||ev.key==='Escape'){ev.preventDefault();select(null)}});
   e.addEventListener('paste',ev=>{ev.preventDefault();document.execCommand('insertText',false,(ev.clipboardData.getData('text/plain')||'').replace(/\s*\n\s*/g,' '))});
