@@ -301,6 +301,8 @@ async function openPdf(bytes,name){
       await renderPage(pg);await extract(pg);layoutPage(pg);
       pg.txt.addEventListener('click',e=>pageDown(e,pg));
     }
+    const scans=S.pages.filter(p=>p.blocks.reduce((a,b)=>a+b.str.length,0)<8);
+    if(scans.length){let n=0;try{for(const p of scans){if(S.doc!==doc)break;n+=await ocrPage(p)}toast(n?`Recognised ${n} lines of scanned text — tap any line to edit.`:'No readable text found on the scanned pages.',3500)}catch(e){console.error(e);toast('Text recognition failed: '+(e?.message||e),4500)}}
   }catch(e){console.error(e);toast(e?.name==='PasswordException'?'This PDF needs a password to open.':'Could not open: '+(e?.message||e),4500)}
   busy();
 }
@@ -355,6 +357,34 @@ function sampleColors(pg,b){
   const fg=mode(I)||(bg[0]+bg[1]+bg[2]>384?[0,0,0]:[255,255,255]);b.bg=bg.map(v=>v/255);b.color=fg.map(v=>v/255);
 }
 
+/* ===== OCR for scanned pages ===== */
+const TJ='https://cdn.jsdelivr.net/npm/';let ocrW=null,ocrMsg='';
+const loadJS=u=>new Promise((ok,no)=>{const s=document.createElement('script');s.src=u;s.onload=ok;s.onerror=()=>no(new Error('Could not load '+u));document.head.appendChild(s)});
+function ocrWorker(){
+  if(!ocrW)ocrW=(async()=>{await loadJS(TJ+'tesseract.js@5.1.1/dist/tesseract.min.js');
+    return Tesseract.createWorker('eng',1,{workerPath:TJ+'tesseract.js@5.1.1/dist/worker.min.js',corePath:TJ+'tesseract.js-core@5.1.1',langPath:TJ+'@tesseract.js-data/eng@1.0.0/4.0.0_best_int',
+      logger:m=>{if(m.progress==null)return;busy(m.status==='recognizing text'?`${ocrMsg} ${Math.round(m.progress*100)}%`:`Loading text recogniser (first time ~7 MB)… ${Math.round(m.progress*100)}%`)}})})().catch(e=>{ocrW=null;throw e});
+  return ocrW;
+}
+async function ocrPage(pg){
+  ocrMsg=`Reading scanned page ${pg.i+1}…`;busy(ocrMsg);
+  const W=await ocrWorker(),sc=clamp(2200/pg.vp1.width,1,3.5),vp=pg.page.getViewport({scale:sc}),c=document.createElement('canvas');
+  c.width=Math.floor(vp.width);c.height=Math.floor(vp.height);const x=c.getContext('2d');x.fillStyle='#fff';x.fillRect(0,0,c.width,c.height);
+  await pg.page.render({canvasContext:x,viewport:vp}).promise;
+  const{data}=await W.recognize(c);let n=0;
+  for(const L of data.lines||[]){
+    const t=(L.text||'').replace(/\s+/g,' ').trim();if(!t||L.confidence<30||!/[A-Za-z0-9]/.test(t))continue;
+    const bb=L.bbox,bl=L.baseline,ra=L.rowAttributes||{};
+    const by=bl&&bl.x1>bl.x0?bl.y0+(bl.y1-bl.y0)*(bb.x0-bl.x0)/(bl.x1-bl.x0):bb.y1-Math.abs(ra.descenders||0);
+    const hpx=ra.row_height||(bb.y1-bb.y0)*.85,[px,py]=vp.convertToPdfPoint(bb.x0,by),[px2]=vp.convertToPdfPoint(bb.x1,by),size=hpx/sc*1.06,w=px2-px;
+    const info={name:'Scanned text',scan:true,ok:false,map:null,inv:new Map(),uni:new Map(),fam:'Helvetica',bold:false,italic:false};
+    const b={id:'b'+(S.seq++),pg,info,str:t,text:t,x:px,y:py,dx:0,dy:0,size,size0:size,angle:0,m:[1,0,0,1],w,asc:.78,desc:-.24,font:'orig',fam:'Helvetica',bold:false,italic:false,dirty:false,isNew:false,st:null,ocr:true};
+    let best=null;for(const f of['Helvetica','Times']){info.fam=f;const ms=measure(t,dispFont(b)),k=ms>0?w/(ms*size):1;if(!best||Math.abs(Math.log(k))<Math.abs(Math.log(best.k)))best={f,k}}
+    info.fam=b.fam=best.f;b.mfit=[clamp(best.k,.6,1.6),0,0,1];
+    sampleColors(pg,b);b.color0=b.color.slice();pg.blocks.push(b);n++;
+  }
+  layoutPage(pg);return n;
+}
 /* ===== background refresh: re-render the page with the edited glyphs removed ===== */
 const refreshQ=new Map();
 function refresh(pg){clearTimeout(refreshQ.get(pg));refreshQ.set(pg,setTimeout(()=>refreshBg(pg),120))}
@@ -450,7 +480,7 @@ function fillProps(){
 }
 function fillInfo(){
   const b=S.sel;if(!b)return;let h;
-  if(b.font==='orig')h=(b.info.ok?`Embedded font <b>${esc(b.info.name)}</b>`:`<b>${esc(b.info.name)}</b> (not embedded — standard ${b.info.fam})`)+(b.st?' · exact spacing & colour':'');
+  if(b.info.scan&&b.font==='orig')h=`Text read from the scan · matched with ${b.info.fam}`;else if(b.font==='orig')h=(b.info.ok?`Embedded font <b>${esc(b.info.name)}</b>`:`<b>${esc(b.info.name)}</b> (not embedded — standard ${b.info.fam})`)+(b.st?' · exact spacing & colour':'');
   else h='Font: '+esc(b.font.startsWith('up:')?S.ups[+b.font.slice(3)].name:stdName(b.fam,b.bold,b.italic));
   const m=missing(b);if(m.length)h+=` <span class="w">· ${esc(m.slice(0,10).join(' '))} not in this font's embedded subset; they fall back to ${b.info.fam}. Upload the full font to keep them exact.</span>`;
   $('#pinfo').innerHTML=h;
