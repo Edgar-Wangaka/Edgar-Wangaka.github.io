@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<title>Call It</title>
+<meta name="claude:search" content="A phone-first prediction log and calibration tracker. Type a prediction, drag a big panel to set how sure you are, then mark it happened or not when it falls due. The score view compares stated confidence with the real hit rate, with a Brier score and a split by topic. White, black and vermilion, with huge condensed numerals.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="robots" content="noindex">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Call It">
+<link rel="apple-touch-icon" href="icon.png"><link rel="icon" href="icon.png">
+<link href="https://fonts.googleapis.com/css2?family=Instrument+Sans:wght@400;600&family=Sofia+Sans+Condensed:wght@800&display=swap" rel="stylesheet">
+<style>
+:root{color-scheme:light;--bg:#fff;--ink:#0b0b0b;--soft:#5c5653;--line:#dedad8;--slab:#efecea;--hot:#ff4a1c;--big:'Sofia Sans Condensed','Arial Narrow',Impact,sans-serif}
+@media (prefers-color-scheme:dark){:root:not([data-theme=light]){color-scheme:dark;--bg:#120d0b;--ink:#fff6f2;--soft:#b9aaa3;--line:#3a2f2a;--slab:#241b17}}
+:root[data-theme=dark]{color-scheme:dark;--bg:#120d0b;--ink:#fff6f2;--soft:#b9aaa3;--line:#3a2f2a;--slab:#241b17}
+*{box-sizing:border-box;min-width:0}[hidden]{display:none!important}
+html,body{height:100%}
+body{margin:0;padding-top:env(safe-area-inset-top,0px);background:var(--bg);color:var(--ink);font:16px/1.5 'Instrument Sans',system-ui,sans-serif;display:flex;flex-direction:column;overflow:hidden}
+main{flex:1;overflow-y:auto;overflow-x:hidden}
+section{max-width:640px;margin:auto;padding:20px 16px 32px}
+h1,h2{font-family:var(--big);font-weight:800;line-height:1.05;margin:0;text-wrap:balance}h1{font-size:36px}h2{font-size:24px;margin:32px 0 10px}
+p{margin:6px 0}.soft{color:var(--soft);font-size:14px}
+button,input{font:inherit;color:inherit}
+button{min-height:44px;border:0;border-radius:8px;background:var(--slab);padding:8px 14px;font-weight:600;cursor:pointer;touch-action:manipulation}
+button[aria-pressed=true]{background:var(--ink);color:var(--bg)}
+button:disabled{opacity:.45}
+:focus-visible{outline:3px solid var(--hot);outline-offset:2px}
+.row{display:flex;flex-wrap:wrap;gap:8px}
+.item{padding:14px 0;border-top:1px solid var(--line)}.item b{display:block;font-size:18px;line-height:1.35;overflow-wrap:anywhere}
+.item .row{margin-top:10px}.item .two button{flex:1}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style></head><body>
+<main>
+<style>
+#text{width:100%;min-height:52px;border:0;border-bottom:2px solid var(--ink);background:none;font-size:20px;padding:8px 0;border-radius:0}
+#text::placeholder{color:var(--soft)}
+#dial{position:relative;height:clamp(150px,23vh,260px);margin:18px -16px;background:var(--slab);overflow:hidden;cursor:ew-resize;touch-action:pan-y;user-select:none;-webkit-user-select:none}
+#dial:focus-visible{outline-offset:-3px;outline-color:var(--ink)}
+#fill{position:absolute;top:0;right:0;bottom:0;left:0;background:var(--hot);transform-origin:left}
+#num{position:absolute;left:16px;bottom:-6px;font:800 clamp(110px,34vw,180px)/1 var(--big);letter-spacing:-.03em;font-variant-numeric:tabular-nums}
+#num small{font-size:.45em}
+#word{position:absolute;left:16px;top:12px;font-weight:600;font-size:18px}
+fieldset{border:0;padding:0;margin:0 0 14px}legend{padding:0;font-size:14px;color:var(--soft);margin-bottom:6px}
+#date{min-height:44px;border:2px solid var(--ink);border-radius:8px;background:none;padding:6px 10px;margin-top:8px}
+#save{width:100%;min-height:56px;background:var(--ink);color:var(--bg);font-size:18px}
+#v-log .row{gap:6px}#v-log .row button{padding:8px 11px;font-size:15px}
+</style>
+<section id="v-log">
+<label for="text"><h1>What's your call?</h1></label>
+<input id="text" maxlength="240" autocomplete="off" placeholder="Arsenal win on Saturday" enterkeyhint="done">
+<div id="dial" role="slider" tabindex="0" aria-label="How sure are you" aria-valuemin="50" aria-valuemax="99"><div id="fill"></div><div id="word"></div><div id="num"></div></div>
+<fieldset><legend>We'll know by</legend><div class="row" id="dues"></div><input type="date" id="date" aria-label="Pick the date" hidden></fieldset>
+<fieldset><legend>Topic</legend><div class="row" id="topics"></div></fieldset>
+<button id="save">Call it</button>
+<p class="soft" id="note" role="status">Drag the panel to set how sure you are. Less than 50% sure? Call the opposite.</p>
+</section>
+<section id="v-due" hidden>
+<h1 id="dueH">Loading your calls</h1><p class="soft" id="dueP"></p><div id="dueL"></div>
+<div id="upW"><h2>Still to come</h2><div id="upL"></div></div>
+</section>
+<style>
+#say{display:grid;grid-template-columns:1fr 1fr;margin:16px -16px}
+#say div{padding:14px 16px;background:var(--slab)}#say div+div{background:var(--hot);color:#0b0b0b}
+#say strong{display:block;font:800 clamp(72px,24vw,120px)/.95 var(--big)}
+.bar{display:grid;grid-template-columns:72px 1fr 64px;gap:10px;align-items:center;min-height:44px}
+.bar span:last-child{text-align:right;font-size:14px;color:var(--soft)}
+.track{position:relative;height:26px;background:var(--slab)}.track i{position:absolute;top:0;bottom:0;left:0;background:var(--hot)}.track u{position:absolute;top:-5px;bottom:-5px;width:4px;margin-left:-2px;background:var(--ink)}
+#hist .item{display:grid;grid-template-columns:1fr auto;gap:10px;align-items:center}#hist b{font-size:16px}
+</style>
+<section id="v-score" hidden>
+<h1 id="scH"></h1><p id="scP"></p>
+<div id="scB">
+<div id="say"><div>You said<strong id="sSaid"></strong></div><div>You hit<strong id="sHit"></strong></div></div>
+<p><b>Brier score <span id="sBr"></span></b> <span class="soft">0 is perfect, 0.25 is what you'd get saying 50% every time.</span></p>
+<h2>How honest is your confidence?</h2><p class="soft">Bar: how often you were right. Black or white marker: how sure you said you were.</p><div id="bands"></div>
+<h2>By topic</h2><div id="tops"></div>
+<h2>Settled calls</h2><div id="hist"></div>
+</div>
+<p style="margin-top:20px"><button id="csv">Copy all calls as CSV</button></p>
+</section>
+</main>
+<style>
+#toast{position:fixed;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom,0px));max-width:608px;margin:auto;background:var(--ink);color:var(--bg);border-radius:8px;padding:8px 8px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px}
+#toast button{background:var(--hot);color:#0b0b0b}
+nav{display:grid;grid-template-columns:repeat(3,1fr);border-top:2px solid var(--ink);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{border-radius:0;background:none;min-height:58px;font:800 20px/1 var(--big)}
+</style>
+<div id="toast" role="status" hidden><span id="tMsg"></span><button id="tUndo">Undo</button></div>
+<nav aria-label="Views"><button id="n-log">Call</button><button id="n-due">Due</button><button id="n-score">Score</button></nav>
+<script>
+// Standalone storage: calls live in this browser's localStorage, one key.
+{const K='callit.calls',subs=[];let m={};
+const read=()=>{try{m=JSON.parse(localStorage.getItem(K))||{}}catch{m={}}};
+const fire=()=>{const docs=Object.entries(m).map(([id,d])=>({id,data:()=>({...d})}));subs.forEach(f=>f({docs,metadata:{fromCache:false}}))};
+const write=f=>{read();const n={...m};f(n);localStorage.setItem(K,JSON.stringify(n));m=n;fire()};
+const doc=(id=Date.now().toString(36)+Math.random().toString(36).slice(2,8))=>({id,set:async d=>write(n=>{n[id]=d}),delete:async()=>write(n=>{delete n[id]})});
+window.claude={use:async k=>k==='user'?{id:async()=>'me'}:{collection:()=>({doc,onSnapshot:f=>{subs.push(f);read();fire()}})}};
+addEventListener('storage',()=>{read();fire()});navigator.storage?.persist?.().catch(()=>{})}
+</script>
+<script>{
+const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
+const TOPICS=['Football','Builds','Markets','Life','World','Council'],DUES=[['today','Today'],['tomorrow','Tomorrow'],['week','In a week'],['pick','Pick date']];
+let S={tab:'log',text:'',conf:70,topic:'Football',due:'today',date:''},calls=[],col=null,loaded=false,problem='',undo=null,tT,busy=new Set();
+const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+const nice=s=>{if(s===day())return'today';if(s===day(1))return'tomorrow';if(s===day(-1))return'yesterday';const[y,m,d]=String(s).split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})};
+const pct=x=>Math.round(x*100)+'%';
+const word=c=>c<55?'Coin flip':c<65?'Leaning':c<75?'Fairly sure':c<85?'Confident':c<95?'Very sure':'Bet the house';
+
+function form(){
+  if($('text').value!==S.text)$('text').value=S.text;
+  $('fill').style.transform=`scaleX(${S.conf/100})`;$('num').innerHTML=S.conf+'<small>%</small>';$('word').textContent=word(S.conf);
+  $('dial').setAttribute('aria-valuenow',S.conf);$('dial').setAttribute('aria-valuetext',S.conf+'%, '+word(S.conf));
+  document.querySelectorAll('[data-due]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.due===S.due));
+  document.querySelectorAll('[data-topic]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.topic===S.topic));
+  $('date').hidden=S.due!=='pick';if($('date').value!==S.date)$('date').value=S.date;
+  window.claude?.hot?.snapshot?.(()=>S);
+}
+function tab(t){S.tab=t;$('toast').hidden=true;for(const k of['log','due','score']){$('v-'+k).hidden=k!==t;$('n-'+k).setAttribute('aria-pressed',k===t)}document.querySelector('main').scrollTop=0;form()}
+const settled=()=>calls.filter(c=>c.out===0||c.out===1).sort((a,b)=>b.done-a.done);
+
+function lists(){
+  const t=day(),open=calls.filter(c=>c.out==null).sort((a,b)=>a.due<b.due?-1:a.due>b.due?1:a.made-b.made),due=open.filter(c=>c.due<=t),up=open.filter(c=>c.due>t);
+  $('n-due').textContent=due.length?`Due (${due.length})`:'Due';
+  $('dueH').textContent=problem&&!loaded?"Can't reach your calls":!loaded?'Loading your calls':due.length?(due.length===1?'1 call to settle':due.length+' calls to settle'):'Nothing to settle';
+  $('dueP').textContent=problem||(!loaded?'':due.length?"Your confidence stays hidden until you answer.":up.length?'Next one is due '+nice(up[0].due)+'.':'Make a call and it shows up here on the day.');
+  const meta=c=>`<span class="soft">${esc(c.topic)}, due ${esc(nice(c.due))}</span>`;
+  const btn=(c,a,l)=>`<button data-a="${a}" data-id="${esc(c.id)}">${l}</button>`;
+  $('dueL').innerHTML=due.map(c=>`<div class="item"><b>${esc(c.text)}</b>${meta(c)}<div class="row two">${btn(c,'yes','Happened')}${btn(c,'no',"Didn't")}</div><div class="row">${btn(c,'later','Ask tomorrow')}${btn(c,'void','Void')}${btn(c,'del','Delete')}</div></div>`).join('');
+  $('upW').hidden=!up.length;
+  $('upL').innerHTML=up.map(c=>`<div class="item"><b>${esc(c.text)}</b>${meta(c)}<div class="row">${btn(c,'now','Settle now')}${btn(c,'del','Delete')}</div></div>`).join('');
+  score();
+}
+function stats(a){const n=a.length,said=a.reduce((s,c)=>s+c.conf,0)/n/100,hit=a.reduce((s,c)=>s+c.out,0)/n;return{n,said,hit,brier:a.reduce((s,c)=>s+(c.conf/100-c.out)**2,0)/n,sd:Math.sqrt(a.reduce((s,c)=>s+c.conf/100*(1-c.conf/100),0))/n}}
+function score(){
+  const a=settled(),n=a.length;$('scB').hidden=!n;$('csv').hidden=!calls.length;
+  if(!n){$('scH').textContent='No score yet';$('scP').textContent=problem||'Settle your first call and your score starts here. It takes about 30 before the pattern is worth trusting.';return}
+  const s=stats(a),gap=s.said-s.hit,real=Math.abs(gap)>1.28*s.sd;
+  $('scH').textContent=n<10?'Too early to judge':!real?'Your confidence holds up':gap>0?"You're overconfident":"You're better than you think";
+  $('scP').textContent=n<10?`${n} settled. Ten gives a first read, thirty a solid one.`:(real?`You're off by ${Math.round(Math.abs(gap)*100)} points across ${n} calls, more than luck usually explains.`:`Any gap across these ${n} calls is small enough to be luck.`)+(n<30?` Still early: ${30-n} more for a solid read.`:'');
+  $('sSaid').textContent=pct(s.said);$('sHit').textContent=pct(s.hit);$('sBr').textContent=s.brier.toFixed(3);
+  const bar=(l,b)=>{if(!b.length)return`<div class="bar"><span>${esc(l)}</span><div class="track"></div><span>none</span></div>`;const q=stats(b);return`<div class="bar"><span>${esc(l)}</span><div class="track" role="img" aria-label="Said ${pct(q.said)}, right ${pct(q.hit)}"><i style="width:${q.hit*100}%"></i><u style="left:${q.said*100}%"></u></div><span>${b.reduce((x,c)=>x+c.out,0)} of ${b.length}</span></div>`};
+  $('bands').innerHTML=[50,60,70,80,90].map(k=>bar(k+'s',a.filter(c=>Math.floor(c.conf/10)*10===k))).join('');
+  $('tops').innerHTML=[...new Set(a.map(c=>c.topic))].map(k=>bar(k,a.filter(c=>c.topic===k))).join('');
+  $('hist').innerHTML=a.slice(0,100).map(c=>`<div class="item"><div><b>${esc(c.text)}</b><span class="soft">Said ${c.conf}%, ${c.out?'happened':"didn't happen"}</span></div><button data-a="reopen" data-id="${esc(c.id)}">Reopen</button></div>`).join('');
+}
+function toast(m,u){clearTimeout(tT);undo=u||null;$('tMsg').textContent=m;$('tUndo').hidden=!u;$('toast').hidden=false;tT=setTimeout(()=>$('toast').hidden=true,7000)}
+const why=e=>e?.code==='quota_exceeded'?'Storage is full. Delete some old calls.':"That didn't save. Check your connection and try again.";
+const body=({id,...c})=>c;
+async function put(c){if(!col)throw{};await col.doc(c.id).set(body(c))}
+
+async function save(){
+  const text=S.text.trim(),due=S.due==='pick'?S.date:day({today:0,tomorrow:1,week:7}[S.due]);
+  if(!text){$('note').textContent='Write what you think will happen first.';$('text').focus();return}
+  if(!due){$('note').textContent='Pick the date you will know by.';$('date').focus();return}
+  if(!col){$('note').textContent=problem||'Still connecting to your saved calls. Try again in a moment.';return}
+  $('save').disabled=true;$('save').textContent='Saving';
+  const ref=col.doc(),c={id:ref.id,text,conf:S.conf,topic:S.topic,due,made:Date.now(),out:null,done:0};
+  try{await put(c);if(S.text.trim()===text)S.text='';S.conf=70;form();$('note').textContent='Locked in.';toast(`Called at ${c.conf}%, due ${nice(due)}.`,()=>col.doc(c.id).delete())}
+  catch(e){$('note').textContent=why(e)}
+  $('save').disabled=false;$('save').textContent='Call it';
+}
+async function act(a,id){
+  const c=calls.find(x=>x.id===id);if(!c||busy.has(id))return;busy.add(id);
+  const back=()=>put(c);
+  try{
+    if(a==='del'){await col.doc(id).delete();toast('Deleted.',back)}
+    else if(a==='later'||a==='now'){await put({...c,due:day(a==='now'?0:1)});toast(a==='now'?'Moved up to settle.':'Will ask tomorrow.',back)}
+    else if(a==='reopen'){await put({...c,out:null,done:0,due:day()});toast('Back in Due.',back)}
+    else{const out={yes:1,no:0,void:-1}[a];await put({...c,out,done:Date.now()});toast(out<0?"Voided. It won't count.":`You said ${c.conf}%. ${out?'It happened.':"It didn't happen."}`,back)}
+  }catch(e){toast(why(e))}
+  busy.delete(id);
+}
+// Paste a council record line: date | question | call: ... | p=0.65 | kill if: ... | review: 2027-01-10
+function council(t){
+  const p=t.match(/\|\s*p\s*=\s*(0?\.\d+|1(?:\.0+)?)/i);if(!p)return false;
+  const parts=t.replace(/`/g,'').split('|').map(x=>x.trim()),q=parts.find(x=>x&&!/^\d{4}-/.test(x)&&!/^(call|p|kill if|review)\s*[:=]/i.test(x))||'',k=(t.match(/call:\s*([^|]+)/i)||[])[1]?.trim()||'',r=t.match(/review:\s*(\d{4}-\d\d-\d\d)/i),v=Math.round(p[1]*100);
+  S.text=((k?k+' works out':'')+(q?` (${q})`:'')).trim().slice(0,240);S.topic='Council';S.conf=Math.min(99,Math.max(50,v));if(r){S.due='pick';S.date=r[1]}
+  form();$('note').textContent=v<50?`That verdict was only ${v}%. Reword it as the opposite and set ${100-v}%.`:'Council verdict filled in. Check the wording, then call it.';return true;
+}
+
+$('dues').innerHTML=DUES.map(d=>`<button data-due="${d[0]}">${d[1]}</button>`).join('');
+$('topics').innerHTML=TOPICS.map(t=>`<button data-topic="${t}">${t}</button>`).join('');
+$('dues').onclick=e=>{const b=e.target.closest('button');if(b){S.due=b.dataset.due;if(S.due==='pick'&&!S.date)S.date=day(2);form()}};
+$('topics').onclick=e=>{const b=e.target.closest('button');if(b){S.topic=b.dataset.topic;form()}};
+$('date').onchange=e=>{S.date=e.target.value;form()};
+$('text').oninput=e=>{S.text=e.target.value;form()};
+$('text').onpaste=e=>{if(council(e.clipboardData?.getData('text')||''))e.preventDefault()};
+$('text').onkeydown=e=>{if(e.key==='Enter')e.target.blur()};
+$('save').onclick=save;
+const dial=$('dial');let sx=null,moved=false;
+const setX=x=>{const r=dial.getBoundingClientRect();S.conf=Math.min(99,Math.max(50,Math.round((x-r.left)/r.width*100)));form()};
+dial.onpointerdown=e=>{sx=e.clientX;moved=false;dial.setPointerCapture(e.pointerId)};
+dial.onpointermove=e=>{if(sx!==null&&(moved||Math.abs(e.clientX-sx)>5)){moved=true;setX(e.clientX)}};
+dial.onpointerup=e=>{if(sx!==null)setX(e.clientX);sx=null};dial.onpointercancel=()=>sx=null;
+dial.onkeydown=e=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1,PageUp:10,PageDown:-10}[e.key];if(d){e.preventDefault();S.conf=Math.min(99,Math.max(50,S.conf+d));form()}};
+for(const k of['log','due','score'])$('n-'+k).onclick=()=>tab(k);
+document.querySelector('main').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)act(b.dataset.a,b.dataset.id)});
+$('tUndo').onclick=async()=>{const u=undo;undo=null;$('toast').hidden=true;try{await u?.()}catch(e){toast(why(e))}};
+$('csv').onclick=async()=>{
+  const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
+  const t=['made,call,confidence,topic,due,result',...[...calls].sort((a,b)=>a.made-b.made).map(c=>[new Date(c.made).toISOString(),c.text,c.conf,c.topic,c.due,c.out==null?'open':c.out===1?'happened':c.out===0?'did not':'void'].map(q).join(','))].join('\n');
+  try{await navigator.clipboard.writeText(t);toast('Copied '+calls.length+' calls.')}catch{toast("Your browser blocked copying.")}};
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)lists()});
+
+const start=d=>{if(d&&d.tab)S={...S,...d};tab(S.tab)};
+start();lists();
+if(window.claude?.hot?.ready)window.claude.hot.ready(start);
+(async()=>{
+  const slow=setTimeout(()=>{if(!loaded){problem="Your saved calls haven't loaded yet. Check your connection.";lists()}},10000);
+  try{
+    const[db,user]=await Promise.all([window.claude?.use?.('db'),window.claude?.use?.('user')]),id=await user?.id();
+    if(!db||!id){clearTimeout(slow);problem='Saving is off in this view. Open Call It in Claude while signed in.';lists();return}
+    col=db.collection('data/users/'+id);
+    col.onSnapshot(s=>{calls=s.docs.map(x=>({...x.data(),id:x.id})).filter(c=>typeof c.text==='string'&&c.conf>=50);if(!s.metadata.fromCache||calls.length)loaded=true;if(!s.metadata.fromCache){clearTimeout(slow);problem=''}lists()},()=>{clearTimeout(slow);problem='Lost the connection to your saved calls. Close and reopen Call It.';lists()});
+  }catch{clearTimeout(slow);problem='Could not connect to your saved calls. Close and reopen Call It.';lists()}
+})();
+}</script>
+</body></html>
