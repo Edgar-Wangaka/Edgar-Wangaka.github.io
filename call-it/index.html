@@ -1,7 +1,7 @@
 <!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <title>Call It</title>
-<meta name="claude:search" content="A phone-first prediction log and calibration tracker. Type a prediction, drag a big panel to set how sure you are, then mark it happened or not when it falls due. The score view compares stated confidence with the real hit rate, with a Brier score, a points balance and a split by topic. Open calls sit on a board where the odds can be updated, like a personal prediction market. White, black and vermilion, with huge condensed numerals.">
+<meta name="claude:search" content="A phone-first prediction log and calibration tracker that writes its own questions from football fixtures, crypto, FX and weather, then settles them. Set odds on a generated market, or type a prediction and drag a big panel to set how sure you are, then mark it happened or not when it falls due. The score view compares stated confidence with the real hit rate, with a Brier score, a points balance and a split by topic. Open calls sit on a board where the odds can be updated, like a personal prediction market. White, black and vermilion, with huge condensed numerals.">
 <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <meta name="robots" content="noindex">
 <meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-title" content="Call It">
@@ -28,7 +28,7 @@ button:disabled{opacity:.45}
 .item .row{margin-top:10px}.item .two button{flex:1}
 @media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
 .pos{display:grid;grid-template-columns:1fr auto;gap:12px;align-items:start}.odds{text-align:right;font:800 44px/1 var(--big)}.odds small{display:block;font:600 14px/1.4 'Instrument Sans',system-ui,sans-serif;color:var(--soft)}
-svg{display:block;width:100%}.edit{margin-top:10px}.edit input{width:100%;height:44px;accent-color:var(--hot);margin:0}
+svg{display:block;width:100%}.edit{margin-top:10px}.mpay{display:flex;justify-content:space-between;font-weight:600}.edit input{width:100%;height:44px;accent-color:var(--hot);margin:0}
 </style></head><body>
 <main>
 <style>
@@ -46,7 +46,11 @@ fieldset{border:0;padding:0;margin:0 0 14px}legend{padding:0;font-size:14px;colo
 #pay{display:flex;justify-content:space-between;margin:-8px 0 14px;font-weight:600}
 #v-log .row{gap:6px}#v-log .row button{padding:8px 11px;font-size:15px}
 </style>
-<section id="v-log">
+<section id="v-mkt">
+<h1>Today's markets</h1><p class="soft" id="mP">Finding things to call.</p><div id="mL"></div>
+<p style="margin-top:20px"><button id="mR">Refresh markets</button></p>
+</section>
+<section id="v-log" hidden>
 <label for="text"><h1>What's your call?</h1></label>
 <input id="text" maxlength="240" autocomplete="off" placeholder="Arsenal win on Saturday" enterkeyhint="done">
 <div id="dial" role="slider" tabindex="0" aria-label="How sure are you" aria-valuemin="50" aria-valuemax="99"><div id="fill"></div><div id="word"></div><div id="num"></div></div>
@@ -86,11 +90,11 @@ fieldset{border:0;padding:0;margin:0 0 14px}legend{padding:0;font-size:14px;colo
 <style>
 #toast{position:fixed;left:16px;right:16px;bottom:calc(76px + env(safe-area-inset-bottom,0px));max-width:608px;margin:auto;background:var(--ink);color:var(--bg);border-radius:8px;padding:8px 8px 8px 16px;display:flex;align-items:center;justify-content:space-between;gap:12px;min-height:56px}
 #toast button{background:var(--hot);color:#0b0b0b}
-nav{display:grid;grid-template-columns:repeat(3,1fr);border-top:2px solid var(--ink);padding-bottom:env(safe-area-inset-bottom,0px)}
-nav button{border-radius:0;background:none;min-height:58px;font:800 20px/1 var(--big)}
+nav{display:grid;grid-template-columns:repeat(4,1fr);border-top:2px solid var(--ink);padding-bottom:env(safe-area-inset-bottom,0px)}
+nav button{border-radius:0;background:none;min-height:58px;font:800 20px/1 var(--big);padding:8px 4px}
 </style>
 <div id="toast" role="status" hidden><span id="tMsg"></span><button id="tUndo">Undo</button></div>
-<nav aria-label="Views"><button id="n-log">Call</button><button id="n-due">Board</button><button id="n-score">Score</button></nav>
+<nav aria-label="Views"><button id="n-mkt">Markets</button><button id="n-log">Write</button><button id="n-due">Board</button><button id="n-score">Score</button></nav>
 <script>
 // Standalone storage: calls live in this browser's localStorage, one key.
 {const K='callit.calls',subs=[];let m={};
@@ -104,7 +108,7 @@ addEventListener('storage',()=>{read();fire()});navigator.storage?.persist?.().c
 <script>{
 const $=i=>document.getElementById(i),esc=s=>String(s).replace(/[&<>"']/g,c=>'&#'+c.charCodeAt(0)+';');
 const TOPICS=['Football','Builds','Markets','Life','World','Council'],DUES=[['today','Today'],['tomorrow','Tomorrow'],['week','In a week'],['pick','Pick date']];
-let S={tab:'log',text:'',conf:70,topic:'Football',due:'today',date:''},calls=[],col=null,loaded=false,problem='',undo=null,tT,busy=new Set(),edit=null;
+let S={tab:'mkt',text:'',conf:70,topic:'Football',due:'today',date:''},calls=[],col=null,loaded=false,problem='',undo=null,tT,busy=new Set(),edit=null,first=false;
 const day=(n=0)=>{const d=new Date();d.setDate(d.getDate()+n);return[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
 const nice=s=>{if(s===day())return'today';if(s===day(1))return'tomorrow';if(s===day(-1))return'yesterday';const[y,m,d]=String(s).split('-').map(Number);return new Date(y,m-1,d).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})};
 const pct=x=>Math.round(x*100)+'%';
@@ -112,8 +116,8 @@ const pct=x=>Math.round(x*100)+'%';
 const unit=(conf,out)=>400*(.25-(conf/100-out)**2),sg=x=>{x=Math.round(x);return(x>0?'+':x<0?'\u2212':'')+Math.abs(x)};
 const START=1000,trail=c=>Array.isArray(c.hist)&&c.hist.length?c.hist:[{t:c.made,p:c.conf}],now=c=>trail(c)[trail(c).length-1].p;
 // A call you update is scored on every belief you held, weighted by how long you held it.
-function pts(c){const h=trail(c),span=c.done-h[0].t;if(!(span>0))return unit(now(c),c.out);
-  return h.reduce((s,x,i)=>s+unit(x.p,c.out)*Math.max(0,(h[i+1]?h[i+1].t:c.done)-x.t),0)/span}
+function pts(c){const h=trail(c),end=c.lock?Math.min(c.lock,c.done):c.done,span=end-h[0].t;if(!(span>0))return unit(now(c),c.out);
+  return h.reduce((s,x,i)=>s+unit(x.p,c.out)*Math.max(0,(h[i+1]?h[i+1].t:end)-x.t),0)/span}
 const word=c=>c<55?'Coin flip':c<65?'Leaning':c<75?'Fairly sure':c<85?'Confident':c<95?'Very sure':'Bet the house';
 
 function form(){
@@ -126,40 +130,119 @@ function form(){
   $('date').hidden=S.due!=='pick';if($('date').value!==S.date)$('date').value=S.date;
   window.claude?.hot?.snapshot?.(()=>S);
 }
-function tab(t){S.tab=t;$('toast').hidden=true;for(const k of['log','due','score']){$('v-'+k).hidden=k!==t;$('n-'+k).setAttribute('aria-pressed',k===t)}document.querySelector('main').scrollTop=0;form()}
+function tab(t){S.tab=t;$('toast').hidden=true;for(const k of['mkt','log','due','score']){$('v-'+k).hidden=k!==t;$('n-'+k).setAttribute('aria-pressed',k===t)}document.querySelector('main').scrollTop=0;form()}
 const settled=()=>calls.filter(c=>c.out===0||c.out===1).sort((a,b)=>b.done-a.done);
 
 function lists(){
-  const t=day(),open=calls.filter(c=>c.out==null).sort((a,b)=>a.due<b.due?-1:a.due>b.due?1:a.made-b.made),due=open.filter(c=>c.due<=t),up=open.filter(c=>c.due>t);
-  $('n-due').textContent=due.length?`Board (${due.length} due)`:'Board';
+  const t=day(),open=calls.filter(c=>c.out==null).sort((a,b)=>a.due<b.due?-1:a.due>b.due?1:a.made-b.made),isDue=c=>c.mkt?c.due<=day(-2):c.due<=t,due=open.filter(isDue),up=open.filter(c=>!isDue(c));
+  $('n-due').textContent=due.length?`Board (${due.length})`:'Board';
   $('dueH').textContent=problem&&!loaded?"Can't reach your calls":!loaded?'Loading your calls':due.length?(due.length===1?'1 call to settle':due.length+' calls to settle'):'Nothing to settle';
-  $('dueP').textContent=problem||(!loaded?'':due.length?"Your confidence stays hidden until you answer.":up.length?'Next one is due '+nice(up[0].due)+'.':'Make a call and it shows up here on the day.');
-  const meta=c=>`<span class="soft">${esc(c.topic)}, due ${esc(nice(c.due))}</span>`;
+  $('dueP').textContent=problem||(!loaded?'':due.length?"Your confidence stays hidden until you answer.":up.length?'Next result '+(up[0].due<t?'is on its way':nice(up[0].due))+'.':'Make a call and it shows up here on the day.');
+  const meta=c=>`<span class="soft">${esc(c.topic)}, ${c.mkt?(Date.now()>c.lock?'closed, waiting for the result':'settles itself '+esc(nice(c.due))):'due '+esc(nice(c.due))}</span>`;
   const btn=(c,a,l)=>`<button data-a="${a}" data-id="${esc(c.id)}">${l}</button>`;
   $('dueL').innerHTML=due.map(c=>`<div class="item"><b>${esc(c.text)}</b>${meta(c)}<div class="row two">${btn(c,'yes','Happened')}${btn(c,'no',"Didn't")}</div><div class="row">${btn(c,'later','Ask tomorrow')}${btn(c,'void','Void')}${btn(c,'del','Delete')}</div></div>`).join('');
   $('upW').hidden=!up.length;
   $('upL').innerHTML=up.map(c=>{const p=now(c),d=p-c.conf,e=edit&&edit.id===c.id;return`<div class="item"><div class="pos"><div><b>${esc(c.text)}</b>${meta(c)}</div><div class="odds">${p}%<small>${d?(d>0?'up ':'down ')+Math.abs(d):'opened here'}</small></div></div>${spark(c)}`+
     (e?`<div class="edit"><label for="newp">New odds: <b id="newv" style="display:inline">${edit.p}%</b></label><input type="range" id="newp" min="1" max="99" value="${edit.p}"></div><div class="row">${btn(c,'saveodds','Save odds')}${btn(c,'cancel','Cancel')}</div>`:
-    `<div class="row">${btn(c,'edit','Update odds')}${btn(c,'now','Settle now')}${btn(c,'del','Delete')}</div>`)+'</div>'}).join('');
-  score();
+    `<div class="row">${c.mkt&&Date.now()>c.lock?'':btn(c,'edit','Update odds')}${c.mkt?'':btn(c,'now','Settle now')}${btn(c,'del','Delete')}</div>`)+'</div>'}).join('');
+  score();markets();
 }
+// ---------- Generated markets: each source returns questions, and can later say how one ended (1, 0, -1 void, null not yet).
+const DAY=864e5,utc=(n=0)=>new Date(Date.now()+n*DAY).toISOString().slice(0,10),mid=d=>Date.parse(d+'T00:00:00Z');
+const locDay=ms=>{const d=new Date(ms);return[d.getFullYear(),String(d.getMonth()+1).padStart(2,'0'),String(d.getDate()).padStart(2,'0')].join('-')};
+async function get(u){const a=new AbortController(),t=setTimeout(()=>a.abort(),12000);try{const x=await fetch(u,{signal:a.signal});if(!x.ok)throw Error(x.status);return await x.json()}finally{clearTimeout(t)}}
+const seed=k=>[...k].reduce((h,c)=>(h*31+c.charCodeAt(0))>>>0,7);
+const strike=(v,key,moves)=>v*(1+moves[seed(key)%moves.length]);
+const ESPN='https://site.api.espn.com/apis/site/v2/sports/soccer/',LG={'eng.1':'Premier League','esp.1':'La Liga','ita.1':'Serie A'};
+const sides=e=>{const c=e.competitions[0].competitors;return[c.find(x=>x.homeAway==='home'),c.find(x=>x.homeAway==='away')]};
+const BETS=[(h,a)=>[`${h} beat ${a}`,'home'],(h,a)=>[`${h} v ${a} has 3 or more goals`,'over'],(h,a)=>[`${h} and ${a} both score`,'btts'],(h,a)=>[`${a} win away at ${h}`,'away']];
+const SRC={
+  football:{name:'Football',async make(){
+    const out=[];let bad=0;
+    await Promise.all(Object.keys(LG).map(async lg=>{try{
+      const base=await get(ESPN+lg+'/scoreboard'),today=utc().replace(/-/g,'');
+      const days=(base.leagues?.[0]?.calendar||[]).map(x=>String(x).slice(0,10).replace(/-/g,'')).filter(d=>d>=today).slice(0,2);
+      for(const d of days){const j=await get(ESPN+lg+'/scoreboard?dates='+d);
+        for(const e of j.events||[]){const t=Date.parse(e.date);if(e.status?.type?.state!=='pre'||t<Date.now()||t>Date.now()+7*DAY)continue;
+          const[h,a]=sides(e),n=x=>x.team.shortDisplayName||x.team.displayName,rec=x=>x.records?.[0]?.summary,[text,bet]=BETS[Number(e.id)%BETS.length](n(h),n(a));
+          out.push({id:'fb-'+e.id,text,topic:'Football',lock:t,due:locDay(t),src:{k:'football',lg,d,e:String(e.id),bet},info:LG[lg]+(rec(h)&&rec(a)?`. Won-drawn-lost: ${n(h)} ${rec(h)}, ${n(a)} ${rec(a)}`:'')})}}
+    }catch{bad++}}));
+    if(bad===Object.keys(LG).length)throw 0;
+    return out.sort((a,b)=>a.lock-b.lock).slice(0,8)},
+   async settle(q){const j=await get(`${ESPN}${q.lg}/scoreboard?dates=${q.d}`),e=(j.events||[]).find(x=>String(x.id)===q.e);if(!e)return null;
+    const st=e.status?.type||{};if(/POSTPONED|CANCELED|ABANDONED/.test(st.name||''))return-1;if(!st.completed)return null;
+    const[h,a]=sides(e).map(x=>Number(x.score));if(!Number.isFinite(h)||!Number.isFinite(a))return null;
+    return+({home:h>a,away:a>h,over:h+a>=3,btts:h>0&&a>0}[q.bet])}},
+  crypto:{name:'Crypto',async make(){
+    return Promise.all([['BTC','Bitcoin',2,500],['ETH','Ether',4,25]].map(async([c,n,ahead,step])=>{
+      const k=await get(`https://data-api.binance.vision/api/v3/klines?symbol=${c}USDT&interval=1d&limit=1`),v=Number(k[0][4]),d=utc(ahead),x=Math.round(strike(v,c+d,[-.03,-.015,0,.015,.03])/step)*step;
+      return{id:`cr-${c}-${d}`,text:`${n} closes above $${x.toLocaleString('en')} on ${fmt(d)}`,topic:'Markets',lock:mid(d),due:locDay(mid(d)+DAY),src:{k:'crypto',c,d,x},info:`Now $${Math.round(v).toLocaleString('en')}. Binance daily close, midnight UTC.`}}))},
+   async settle(q){if(Date.now()<mid(q.d)+DAY+6e4)return null;const k=await get(`https://data-api.binance.vision/api/v3/klines?symbol=${q.c}USDT&interval=1d&startTime=${mid(q.d)}&limit=1`);return k[0]&&k[0][0]===mid(q.d)?+(Number(k[0][4])>q.x):null}},
+  fx:{name:'FX',async make(){
+    let n=2;while([0,6].includes(new Date(mid(utc(n))).getUTCDay())||/-(01-01|05-01|12-25|12-26)$/.test(utc(n)))n++;const d=utc(n);
+    return Promise.all(['EUR','GBP'].map(async b=>{const j=await get(`https://api.frankfurter.dev/v1/latest?base=${b}&symbols=USD`),v=j.rates.USD,x=Number(strike(v,b+d,[-.004,-.002,0,.002,.004]).toFixed(3));
+      return{id:`fx-${b}-${d}`,text:`${b}/USD fixes above ${x.toFixed(3)} on ${fmt(d)}`,topic:'Markets',lock:mid(d),due:d,src:{k:'fx',b,d,x},info:`Last fix ${v} on ${fmt(j.date)}. ECB daily reference rate.`}}))},
+   async settle(q){const j=await get(`https://api.frankfurter.dev/v1/${q.d}..?base=${q.b}&symbols=USD`),v=j.rates?.[q.d]?.USD;if(v)return+(v>q.x);return Object.keys(j.rates||{}).some(k=>k>q.d)?-1:null}},
+  rain:{name:'Weather',async make(){
+    const d=day(1),t=new Date();t.setHours(24,0,0,0);
+    const x=[1,5][seed(d)%2],j=await get(RAIN+'&past_days=3&forecast_days=1'),a=j.daily.precipitation_sum.slice(0,3).map(v=>Number(v)||0);
+    return[{id:'rn-'+d,text:`Nairobi gets at least ${x} mm of rain on ${fmt(d)}`,topic:'World',lock:t.getTime(),due:d,src:{k:'rain',d,x},info:`Last 3 days: ${a.join(', ')} mm. Open-Meteo estimate.`}]},
+   async settle(q){if(day()<=q.d)return null;const j=await get(`${RAIN}&past_days=${Math.min(92,Math.ceil((Date.now()-mid(q.d))/DAY)+1)}&forecast_days=1`),i=j.daily.time.indexOf(q.d),v=j.daily.precipitation_sum[i];return i<0||v==null?null:+(v>=q.x)}}
+};
+const RAIN='https://api.open-meteo.com/v1/forecast?latitude=-1.286&longitude=36.817&daily=precipitation_sum&timezone=Africa%2FNairobi';
+const fmt=d=>{const[y,m,x]=String(d).split('-').map(Number);return new Date(y,m-1,x).toLocaleDateString('en-GB',{weekday:'short',day:'numeric',month:'short'})};
+const LS={get:(k,d)=>{try{return JSON.parse(localStorage.getItem(k))??d}catch{return d}},set:(k,v)=>{try{localStorage.setItem(k,JSON.stringify(v))}catch{}}};
+let mk=LS.get('callit.markets',{t:0,list:[],down:[]}),skip=LS.get('callit.skip',[]),pick=null,making=false,settling=false;
+async function make(force){
+  if(making||(!force&&Date.now()-mk.t<36e5&&!mk.down.length))return;making=true;markets();
+  const ks=Object.keys(SRC),res=await Promise.allSettled(ks.map(k=>SRC[k].make())),down=[],list=[];
+  res.forEach((x,i)=>{if(x.status==='fulfilled')list.push(...x.value);else{down.push(SRC[ks[i]].name);list.push(...mk.list.filter(m=>m.src.k===ks[i]))}});
+  mk={t:Date.now(),list:list.sort((a,b)=>a.lock-b.lock),down};LS.set('callit.markets',mk);making=false;markets();
+}
+const when=t=>{const h=(t-Date.now())/36e5;return h<1?`closes in ${Math.max(1,Math.round(h*60))} min`:h<24?`closes in ${Math.round(h)} h`:`closes ${fmt(locDay(t))}, ${new Date(t).toLocaleTimeString('en-GB',{hour:'2-digit',minute:'2-digit'})}`};
+function payHtml(p){return`<span>If yes: ${sg(unit(p,1))}</span><span>If no: ${sg(unit(p,0))}</span>`}
+function markets(){
+  const have=new Set(calls.map(c=>c.mkt)),l=mk.list.filter(m=>m.lock>Date.now()&&!have.has(m.id)&&!skip.includes(m.id));
+  $('mP').textContent=(making&&!l.length?'Finding things to call.':l.length?'Set your odds of yes. These settle themselves.':'You have been through them all. New ones appear as fixtures and prices update.')+(mk.down.length&&!making?` Not answering right now: ${mk.down.join(', ')}.`:'');
+  $('mR').disabled=making;$('mR').textContent=making?'Looking':'Refresh markets';
+  $('mL').innerHTML=l.map(m=>{const o=pick&&pick.id===m.id,b=(a,t)=>`<button data-m="${a}" data-id="${esc(m.id)}">${t}</button>`;
+    return`<div class="item"><b>${esc(m.text)}</b><span class="soft">${esc(m.topic)}, ${esc(when(m.lock))}. ${esc(m.info)}</span>`+(o?`<div class="edit"><div class="odds" style="text-align:left" id="mv">${pick.p}%</div><input type="range" id="mr" aria-label="Your odds of yes" min="1" max="99" value="${pick.p}"><div class="mpay" id="mp">${payHtml(pick.p)}</div></div><div class="row">${b('call','Call it')}${b('close','Cancel')}</div>`:`<div class="row">${b('open','Set odds')}${b('skip','Skip')}</div>`)+'</div>'}).join('');
+}
+async function mAct(a,id){
+  const m=mk.list.find(x=>x.id===id);if(!m)return;
+  if(a==='open')pick={id,p:50};else if(a==='close')pick=null;
+  else if(a==='skip'){skip=[...skip,id].slice(-300);LS.set('callit.skip',skip);toast('Skipped.',()=>{skip=skip.filter(x=>x!==id);LS.set('callit.skip',skip);markets()})}
+  else if(a==='call'){if(!col)return toast(problem||'Still connecting. Try again.');if(Date.now()>=m.lock){pick=null;markets();return toast('That one just closed.')}
+    const t=Date.now(),p=pick.p,c={id:'m-'+id,mkt:id,src:m.src,lock:m.lock,text:m.text,conf:p,topic:m.topic,due:m.due,made:t,out:null,done:0,hist:[{t,p}]};
+    try{pick=null;await put(c);toast(`Yes at ${p}%. It will settle itself.`,()=>col.doc(c.id).delete())}catch(e){toast(why(e))}}
+  markets();
+}
+async function settle(){
+  if(settling||!col)return;settling=true;const todo=calls.filter(c=>c.out==null&&c.src&&SRC[c.src.k]&&Date.now()>c.lock);let n=0,sum=0;
+  for(const c of todo){try{const o=await SRC[c.src.k].settle(c.src);if(o==null)continue;
+    const cur=calls.find(x=>x.id===c.id);if(!cur||cur.out!=null)continue;const d={...cur,out:o,done:Date.now()};await put(d);n++;if(o>=0)sum+=pts(d)}catch{}}
+  settling=false;if(n)toast(`${n===1?'1 market':n+' markets'} settled: ${sg(sum)} points.`);
+}
+const wake=()=>{lists();make();settle()};
 function spark(c){const h=trail(c);if(h.length<2)return'';const a=h[0].t,z=Math.max(Date.now(),a+1),X=t=>((t-a)/(z-a)*300).toFixed(1),Y=p=>(46-p*.42).toFixed(1);let d=`M0 ${Y(h[0].p)}`;h.slice(1).forEach(x=>d+=`H${X(x.t)}V${Y(x.p)}`);
   return`<svg viewBox="0 0 300 50" height="50" preserveAspectRatio="none" role="img" aria-label="Odds went ${h.map(x=>Number(x.p)+'%').join(', ')}" style="margin-top:8px"><path d="M0 25H300" stroke="var(--line)" vector-effect="non-scaling-stroke"/><path d="${d}H300" fill="none" stroke="var(--hot)" stroke-width="3" vector-effect="non-scaling-stroke"/></svg>`}
 function balance(a){const o=[...a].sort((x,y)=>x.done-y.done);let b=START;const v=[b,...o.map(c=>b+=pts(c))],lo=Math.min(...v),hi=Math.max(...v),k=hi-lo||1,q=v.map((y,i)=>[i/(v.length-1)*300,110-(y-lo)/k*100]),base=110-(START-lo)/k*100;
   $('bal').textContent=Math.round(b).toLocaleString('en');$('balP').textContent=`${sg(b-START)} since you started with ${START.toLocaleString('en')}`;
   $('balC').innerHTML=`<path d="M0 ${base}H300" stroke="var(--line)" stroke-width="2" vector-effect="non-scaling-stroke"/><path d="M${q.map(x=>x.map(n=>n.toFixed(1)).join(' ')).join('L')}" fill="none" stroke="var(--hot)" stroke-width="4" stroke-linejoin="round" vector-effect="non-scaling-stroke"/>`}
+// 30% yes is the same belief as 70% no, so odds under 50 are flipped before measuring honesty.
+const fold=c=>c.conf<50?{...c,conf:100-c.conf,out:1-c.out}:c;
 function stats(a){const n=a.length,said=a.reduce((s,c)=>s+c.conf,0)/n/100,hit=a.reduce((s,c)=>s+c.out,0)/n;return{n,said,hit,brier:a.reduce((s,c)=>s+(c.conf/100-c.out)**2,0)/n,sd:Math.sqrt(a.reduce((s,c)=>s+c.conf/100*(1-c.conf/100),0))/n}}
 function score(){
-  const a=settled(),n=a.length;$('scB').hidden=!n;$('csv').hidden=!calls.length;
+  const raw=settled(),a=raw.map(fold),n=a.length;$('scB').hidden=!n;$('csv').hidden=!calls.length;
   if(!n){$('scH').textContent='No score yet';$('scP').textContent=problem||'Settle your first call and your score starts here. It takes about 30 before the pattern is worth trusting.';return}
-  balance(a);const s=stats(a),gap=s.said-s.hit,real=Math.abs(gap)>1.28*s.sd;
+  balance(raw);const s=stats(a),gap=s.said-s.hit,real=Math.abs(gap)>1.28*s.sd;
   $('scH').textContent=n<10?'Too early to judge':!real?'Your confidence holds up':gap>0?"You're overconfident":"You're better than you think";
   $('scP').textContent=n<10?`${n} settled. Ten gives a first read, thirty a solid one.`:(real?`You're off by ${Math.round(Math.abs(gap)*100)} points across ${n} calls, more than luck usually explains.`:`Any gap across these ${n} calls is small enough to be luck.`)+(n<30?` Still early: ${30-n} more for a solid read.`:'');
   $('sSaid').textContent=pct(s.said);$('sHit').textContent=pct(s.hit);$('sBr').textContent=s.brier.toFixed(3);
   const bar=(l,b)=>{if(!b.length)return`<div class="bar"><span>${esc(l)}</span><div class="track"></div><span>none</span></div>`;const q=stats(b);return`<div class="bar"><span>${esc(l)}</span><div class="track" role="img" aria-label="Said ${pct(q.said)}, right ${pct(q.hit)}"><i style="width:${q.hit*100}%"></i><u style="left:${q.said*100}%"></u></div><span>${b.reduce((x,c)=>x+c.out,0)} of ${b.length}</span></div>`};
   $('bands').innerHTML=[50,60,70,80,90].map(k=>bar(k+'s',a.filter(c=>Math.floor(c.conf/10)*10===k))).join('');
   $('tops').innerHTML=[...new Set(a.map(c=>c.topic))].map(k=>bar(k,a.filter(c=>c.topic===k))).join('');
-  $('hist').innerHTML=a.slice(0,100).map(c=>`<div class="item"><div><b>${esc(c.text)}</b><span class="soft">${trail(c).map(x=>Number(x.p)+'%').join(' to ')}, ${c.out?'happened':"didn't happen"}, <b style="display:inline;font-size:14px">${sg(pts(c))}</b></span></div><button data-a="reopen" data-id="${esc(c.id)}">Reopen</button></div>`).join('');
+  $('hist').innerHTML=raw.slice(0,100).map(c=>`<div class="item"><div><b>${esc(c.text)}</b><span class="soft">${trail(c).map(x=>Number(x.p)+'%').join(' to ')}, ${c.out?'happened':"didn't happen"}, <b style="display:inline;font-size:14px">${sg(pts(c))}</b></span></div><button data-a="reopen" data-id="${esc(c.id)}">Reopen</button></div>`).join('');
 }
 function toast(m,u){clearTimeout(tT);undo=u||null;$('tMsg').textContent=m;$('tUndo').hidden=!u;$('toast').hidden=false;tT=setTimeout(()=>$('toast').hidden=true,7000)}
 const why=e=>e?.code==='quota_exceeded'?'Storage is full. Delete some old calls.':"That didn't save. Check your connection and try again.";
@@ -183,7 +266,7 @@ async function act(a,id){
 busy.add(id);
   const back=()=>put(c);
   try{
-    if(a==='saveodds'){const p=edit?.p??now(c);edit=null;if(p===now(c))lists();else{await put({...c,hist:[...trail(c),{t:Date.now(),p}]});toast(`Odds moved from ${now(c)}% to ${p}%.`,back)}}
+    if(a==='saveodds'){const p=edit?.p??now(c);edit=null;if(c.lock&&Date.now()>=c.lock){lists();toast('That one just closed.')}else if(p===now(c))lists();else{await put({...c,hist:[...trail(c),{t:Date.now(),p}]});toast(`Odds moved from ${now(c)}% to ${p}%.`,back)}}
     else if(a==='del'){await col.doc(id).delete();toast('Deleted.',back)}
     else if(a==='later'||a==='now'){await put({...c,due:day(a==='now'?0:1)});toast(a==='now'?'Moved up to settle.':'Will ask tomorrow.',back)}
     else if(a==='reopen'){await put({...c,out:null,done:0,due:day()});toast('Back on your board.',back)}
@@ -214,18 +297,21 @@ dial.onpointerdown=e=>{sx=e.clientX;moved=false;dial.setPointerCapture(e.pointer
 dial.onpointermove=e=>{if(sx!==null&&(moved||Math.abs(e.clientX-sx)>5)){moved=true;setX(e.clientX)}};
 dial.onpointerup=e=>{if(sx!==null)setX(e.clientX);sx=null};dial.onpointercancel=()=>sx=null;
 dial.onkeydown=e=>{const d={ArrowRight:1,ArrowUp:1,ArrowLeft:-1,ArrowDown:-1,PageUp:10,PageDown:-10}[e.key];if(d){e.preventDefault();S.conf=Math.min(99,Math.max(50,S.conf+d));form()}};
-for(const k of['log','due','score'])$('n-'+k).onclick=()=>tab(k);
+for(const k of['mkt','log','due','score'])$('n-'+k).onclick=()=>tab(k);
 document.querySelector('main').addEventListener('click',e=>{const b=e.target.closest('[data-a]');if(b)act(b.dataset.a,b.dataset.id)});
 $('upL').addEventListener('input',e=>{if(e.target.id==='newp'&&edit){edit.p=+e.target.value;$('newv').textContent=edit.p+'%'}});
+$('mL').addEventListener('click',e=>{const b=e.target.closest('[data-m]');if(b)mAct(b.dataset.m,b.dataset.id)});
+$('mL').addEventListener('input',e=>{if(e.target.id==='mr'&&pick){pick.p=+e.target.value;$('mv').textContent=pick.p+'%';$('mp').innerHTML=payHtml(pick.p)}});
+$('mR').onclick=()=>make(true);
 $('tUndo').onclick=async()=>{const u=undo;undo=null;$('toast').hidden=true;try{await u?.()}catch(e){toast(why(e))}};
 $('csv').onclick=async()=>{
   const q=v=>{v=String(v??'');if(/^[=+\-@]/.test(v)&&isNaN(v))v="'"+v;return'"'+v.replace(/"/g,'""')+'"'};
   const t=['made,call,confidence,latest odds,topic,due,result,points',...[...calls].sort((a,b)=>a.made-b.made).map(c=>[new Date(c.made).toISOString(),c.text,c.conf,now(c),c.topic,c.due,c.out==null?'open':c.out===1?'happened':c.out===0?'did not':'void',c.out===0||c.out===1?Math.round(pts(c)):''].map(q).join(','))].join('\n');
   try{await navigator.clipboard.writeText(t);toast('Copied '+calls.length+' calls.')}catch{toast("Your browser blocked copying.")}};
-document.addEventListener('visibilitychange',()=>{if(!document.hidden)lists()});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)wake()});
 
 const start=d=>{if(d&&d.tab)S={...S,...d};tab(S.tab)};
-start();lists();
+start();lists();make();
 if(window.claude?.hot?.ready)window.claude.hot.ready(start);
 (async()=>{
   const slow=setTimeout(()=>{if(!loaded){problem="Your saved calls haven't loaded yet. Check your connection.";lists()}},10000);
@@ -233,7 +319,7 @@ if(window.claude?.hot?.ready)window.claude.hot.ready(start);
     const[db,user]=await Promise.all([window.claude?.use?.('db'),window.claude?.use?.('user')]),id=await user?.id();
     if(!db||!id){clearTimeout(slow);problem='Saving is off in this view. Open Call It in Claude while signed in.';lists();return}
     col=db.collection('data/users/'+id);
-    col.onSnapshot(s=>{calls=s.docs.map(x=>({...x.data(),id:x.id})).filter(c=>typeof c.text==='string'&&c.conf>=50);if(!s.metadata.fromCache||calls.length)loaded=true;if(!s.metadata.fromCache){clearTimeout(slow);problem=''}lists()},()=>{clearTimeout(slow);problem='Lost the connection to your saved calls. Close and reopen Call It.';lists()});
+    col.onSnapshot(s=>{calls=s.docs.map(x=>({...x.data(),id:x.id})).filter(c=>typeof c.text==='string'&&c.conf>=1&&c.conf<=99);if(!s.metadata.fromCache||calls.length)loaded=true;if(!s.metadata.fromCache){clearTimeout(slow);problem=''}lists();if(!first){first=true;settle()}},()=>{clearTimeout(slow);problem='Lost the connection to your saved calls. Close and reopen Call It.';lists()});
   }catch{clearTimeout(slow);problem='Could not connect to your saved calls. Close and reopen Call It.';lists()}
 })();
 }</script>
